@@ -232,7 +232,8 @@ void *vk_spot_lights_mapped = nullptr;
 std::vector<GpuObject> objects;
 
 GpuObject gizmo_cube;
-constexpr uint32_t GIZMO_SLOT_COUNT = MAX_LIGHTS * 2 + 1;
+constexpr uint32_t GIZMO_SLOT_COUNT = MAX_LIGHTS * 2 + 2;
+constexpr uint32_t POST_PROCESS_SLOT = MAX_LIGHTS * 2;
 constexpr VkDeviceSize GIZMO_SLOT_STRIDE = 256;
 VkBuffer vk_gizmo_uniform_buffer;
 VmaAllocation vk_gizmo_uniform_allocation;
@@ -1670,7 +1671,7 @@ void render(const graphics::internal::FrameData &fd) {
                                  state.post_process.bloom_intensity,
                                  state.post_process.bloom_radius, 0.0f);
   char *post_slot = static_cast<char *>(vk_gizmo_uniform_mapped) +
-                    (GIZMO_SLOT_COUNT - 1) * GIZMO_SLOT_STRIDE;
+                    POST_PROCESS_SLOT * GIZMO_SLOT_STRIDE;
   std::memcpy(post_slot, &post_data, sizeof(post_data));
   vmaFlushAllocation(context.allocator, vk_gizmo_uniform_allocation, 0,
                      VK_WHOLE_SIZE);
@@ -1691,7 +1692,7 @@ void render(const graphics::internal::FrameData &fd) {
                     vk_pipeline_post);
   const VkDescriptorSet post_sets[] = {
       vk_scene_descriptor_set,
-      vk_gizmo_descriptor_sets[GIZMO_SLOT_COUNT - 1],
+      vk_gizmo_descriptor_sets[POST_PROCESS_SLOT],
       vk_post_descriptor_set,
   };
   vkCmdBindDescriptorSets(fd.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
