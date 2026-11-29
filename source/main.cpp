@@ -7,6 +7,7 @@
 #include <GLFW/glfw3.h>
 
 #include <backends/imgui_impl_glfw.h>
+#include <backends/imgui_impl_vulkan.h>
 #include <imgui.h>
 
 #include "application.hpp"
@@ -78,6 +79,7 @@ int main() {
     const double time = glfwGetTime();
 
     glfwPollEvents();
+    ImGui_ImplVulkan_NewFrame();
     ImGui_ImplGlfw_NewFrame();
 
     ImGui::NewFrame();
