@@ -32,12 +32,22 @@ layout(set = 0, binding = 2) readonly buffer SpotLightBuffer {
 
 layout(set = 1, binding = 0) uniform ObjectData {
 	mat4 model;
+	mat4 normal_matrix;
 	vec4 albedo;
 	vec4 specular;
-	vec4 effect;       // x = включено, y = амплитуда, z = частота, w = скорость
 } object;
 
-layout(set = 1, binding = 1) uniform sampler2D surface_texture;
+layout(set = 1, binding = 1) uniform sampler2D albedo_texture;
+layout(set = 1, binding = 2) uniform sampler2D specular_texture;
+layout(set = 1, binding = 3) uniform sampler2D emissive_texture;
+
+layout(push_constant) uniform EffectPushConstants {
+	uint flags;
+	float time;
+	float wave_amplitude;
+	float wave_frequency;
+	float wave_speed;
+} effect;
 
 layout(location = 0) in vec3 world_pos;
 layout(location = 1) in vec3 world_normal;
@@ -57,24 +67,25 @@ void main() {
 	vec3 v = normalize(scene.camera_pos.xyz - world_pos);
 	vec2 texture_uv = vec2(uv.x, 1.0 - uv.y) * object.albedo.a;
 	vec3 texel;
-	if (object.effect.x > 0.5) {
-		float time = float(scene.counts.w) * 0.001 * object.effect.w;
+	if ((effect.flags & 1u) != 0u) {
+		float time = effect.time * effect.wave_speed;
 		vec2 wave = vec2(
-			sin(texture_uv.y * object.effect.z + time),
-			cos(texture_uv.x * object.effect.z * 0.83 + time * 1.17));
+			sin(texture_uv.y * effect.wave_frequency + time),
+			cos(texture_uv.x * effect.wave_frequency * 0.83 + time * 1.17));
 		wave += 0.45 * vec2(
-			sin(texture_uv.y * object.effect.z * 1.9 - time * 0.7),
-			cos(texture_uv.x * object.effect.z * 1.6 + time * 0.9));
-		vec2 warped_uv = texture_uv + wave * object.effect.y;
-		float dispersion = object.effect.y * 0.12;
-		texel.r = texture(surface_texture, warped_uv + vec2(dispersion, 0.0)).r;
-		texel.g = texture(surface_texture, warped_uv).g;
-		texel.b = texture(surface_texture, warped_uv - vec2(dispersion, 0.0)).b;
+			sin(texture_uv.y * effect.wave_frequency * 1.9 - time * 0.7),
+			cos(texture_uv.x * effect.wave_frequency * 1.6 + time * 0.9));
+		vec2 warped_uv = texture_uv + wave * effect.wave_amplitude;
+		float dispersion = effect.wave_amplitude * 0.12;
+		texel.r = texture(albedo_texture, warped_uv + vec2(dispersion, 0.0)).r;
+		texel.g = texture(albedo_texture, warped_uv).g;
+		texel.b = texture(albedo_texture, warped_uv - vec2(dispersion, 0.0)).b;
 	} else {
-		texel = texture(surface_texture, texture_uv).rgb;
+		texel = texture(albedo_texture, texture_uv).rgb;
 	}
 	vec3 albedo = object.albedo.rgb * texel;
-	vec3 spec_color = object.specular.rgb;
+	float specular_mask = texture(specular_texture, texture_uv).r;
+	vec3 spec_color = object.specular.rgb * specular_mask;
 	float shininess = max(object.specular.a, 1e-3);
 
 	vec3 color = scene.ambient.rgb * scene.ambient.a * albedo;
@@ -128,5 +139,6 @@ void main() {
 		color = mix(color, albedo * 0.035, outline);
 	}
 
+	color += texture(emissive_texture, texture_uv).rgb;
 	out_color = vec4(color, 1.0);
 }
