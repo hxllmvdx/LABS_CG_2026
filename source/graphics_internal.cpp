@@ -21,6 +21,32 @@
 
 #include <backends/imgui_impl_vulkan.h>
 
+#ifndef VK_KHR_portability_subset
+#define VK_KHR_portability_subset 1
+#define VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME "VK_KHR_portability_subset"
+#define VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR \
+  static_cast<VkStructureType>(1000163000)
+struct VkPhysicalDevicePortabilitySubsetFeaturesKHR {
+  VkStructureType sType;
+  void *pNext;
+  VkBool32 constantAlphaColorBlendFactors;
+  VkBool32 events;
+  VkBool32 imageViewFormatReinterpretation;
+  VkBool32 imageViewFormatSwizzle;
+  VkBool32 imageView2DOn3DImage;
+  VkBool32 multisampleArrayImage;
+  VkBool32 mutableComparisonSamplers;
+  VkBool32 pointPolygons;
+  VkBool32 samplerMipLodBias;
+  VkBool32 separateStencilMaskRef;
+  VkBool32 shaderSampleRateInterpolationFunctions;
+  VkBool32 tessellationIsolines;
+  VkBool32 tessellationPointMode;
+  VkBool32 triangleFans;
+  VkBool32 vertexAttributeAccessBeyondStride;
+};
+#endif
+
 namespace graphics::internal {
 
 namespace {
@@ -92,7 +118,7 @@ bool initializeImGUI() {
   const VkDescriptorPoolCreateInfo descriptor_pool = {
       .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
       .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
-      .maxSets = uint32_t(vk_swapchain_images.size()),
+      .maxSets = uint32_t(vk_swapchain_images.size()) + 2,
       .poolSizeCount =
           sizeof(descriptor_pool_sizes) / sizeof(descriptor_pool_sizes[0]),
       .pPoolSizes = descriptor_pool_sizes,
@@ -403,7 +429,7 @@ Context context;
 bool initialize(GLFWwindow *const window) {
   vkb::InstanceBuilder ib;
 
-  auto ibr = ib.require_api_version(VK_MAKE_VERSION(1, 1, 0))
+  auto ibr = ib.require_api_version(VK_MAKE_VERSION(1, 3, 0))
                  .request_validation_layers()
                  .build();
 
@@ -444,7 +470,37 @@ bool initialize(GLFWwindow *const window) {
     return false;
   }
 
+  const bool has_portability_subset = vkb_physical_device.is_extension_present(
+      VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
+  VkPhysicalDevicePortabilitySubsetFeaturesKHR portability_features = {
+      .sType =
+          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR,
+  };
+  VkPhysicalDeviceDynamicRenderingFeatures dynamic_rendering = {
+      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES,
+      .pNext = has_portability_subset ? &portability_features : nullptr,
+  };
+  VkPhysicalDeviceFeatures2 supported_features = {
+      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+      .pNext = &dynamic_rendering,
+  };
+  vkGetPhysicalDeviceFeatures2(vkb_physical_device.physical_device,
+                               &supported_features);
+  if (dynamic_rendering.dynamicRendering != VK_TRUE) {
+    std::cerr << "Vulkan dynamic rendering is not supported\n";
+    return false;
+  }
+  if (has_portability_subset &&
+      portability_features.mutableComparisonSamplers != VK_TRUE) {
+    std::cerr << "Mutable comparison samplers are not supported\n";
+    return false;
+  }
+  portability_features.mutableComparisonSamplers = VK_TRUE;
+
   vkb::DeviceBuilder db(vkb_physical_device);
+  db.add_pNext(&dynamic_rendering);
+  if (has_portability_subset)
+    db.add_pNext(&portability_features);
 
   auto db_result = db.build();
   if (!db_result) {

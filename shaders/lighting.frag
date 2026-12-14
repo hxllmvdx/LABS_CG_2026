@@ -2,24 +2,27 @@
 
 struct PointLight {
 	vec4 position;
-	vec4 color;       
+	vec4 color;
 };
 
 struct SpotLight {
 	vec4 position;
-	vec4 direction;   
-	vec4 color;       
-	vec4 params;      
+	vec4 direction;
+	vec4 color;
+	vec4 params;
 };
 
 layout(set = 0, binding = 0) uniform SceneData {
 	mat4 view;
 	mat4 proj;
+	mat4 sun_view_proj;
+	mat4 spot_view_proj;
 	vec4 camera_pos;
 	vec4 ambient;
 	vec4 sun_dir;
 	vec4 sun_color;
 	ivec4 counts;
+	ivec4 shadow_options;
 } scene;
 
 layout(set = 0, binding = 1) readonly buffer PointLightBuffer {
@@ -29,6 +32,9 @@ layout(set = 0, binding = 1) readonly buffer PointLightBuffer {
 layout(set = 0, binding = 2) readonly buffer SpotLightBuffer {
 	SpotLight lights[];
 } spot_lights;
+
+layout(set = 0, binding = 3) uniform sampler2DShadow sun_shadow_map;
+layout(set = 0, binding = 4) uniform sampler2DShadow spot_shadow_map;
 
 layout(set = 1, binding = 0) uniform ObjectData {
 	mat4 model;
@@ -60,6 +66,29 @@ vec3 blinn_phong(vec3 n, vec3 v, vec3 l, vec3 light_rgb, float intensity,
 	vec3 half_vector = normalize(l + v);
 	float specular_term = pow(max(dot(n, half_vector), 0.0), shininess);
 	return light_rgb * intensity * (diffuse * albedo + specular_term * spec_color);
+}
+
+float sample_shadow(sampler2DShadow shadow_map, vec4 light_clip) {
+	if (light_clip.w <= 0.0)
+		return 1.0;
+
+	vec3 projected = light_clip.xyz / light_clip.w;
+	projected.xy = projected.xy * 0.5 + 0.5;
+	if (any(lessThan(projected.xy, vec2(0.0))) ||
+	    any(greaterThan(projected.xy, vec2(1.0))) ||
+	    projected.z < 0.0 || projected.z > 1.0)
+		return 1.0;
+
+	vec2 texel_size = 1.0 / vec2(textureSize(shadow_map, 0));
+	float visibility = 0.0;
+	for (int y = -1; y <= 1; ++y) {
+		for (int x = -1; x <= 1; ++x) {
+			vec2 offset = vec2(x, y) * texel_size;
+			visibility += texture(shadow_map,
+			                      vec3(projected.xy + offset, projected.z));
+		}
+	}
+	return visibility / 9.0;
 }
 
 void main() {
@@ -94,14 +123,18 @@ void main() {
 	{
 		vec3 l = normalize(scene.sun_dir.xyz);
 		float diffuse = max(dot(n, l), 0.0);
+		float visibility = scene.shadow_options.y != 0
+			? sample_shadow(sun_shadow_map,
+			                scene.sun_view_proj * vec4(world_pos, 1.0))
+			: 1.0;
 		if (toon_enabled) {
 			float bands = diffuse > 0.65 ? 1.0 : (diffuse > 0.25 ? 0.55 : 0.18);
-			color += scene.sun_color.rgb * scene.sun_color.a * albedo * bands;
+			color += scene.sun_color.rgb * scene.sun_color.a * albedo * bands * visibility;
 			float highlight = step(0.985, dot(n, normalize(l + v)));
-			color += scene.sun_color.rgb * scene.sun_color.a * spec_color * highlight * 0.35;
+			color += scene.sun_color.rgb * scene.sun_color.a * spec_color * highlight * 0.35 * visibility;
 		} else {
 			color += blinn_phong(n, v, l, scene.sun_color.rgb, scene.sun_color.a,
-			                     albedo, spec_color, shininess);
+			                     albedo, spec_color, shininess) * visibility;
 		}
 	}
 
@@ -127,10 +160,14 @@ void main() {
 
 		float spot_factor = smoothstep(cos_outer, cos_inner, cos_theta);
 		float attenuation = spot_factor / (dist * dist);
+		float visibility = scene.shadow_options.z != 0 && i == scene.shadow_options.x
+			? sample_shadow(spot_shadow_map,
+			                scene.spot_view_proj * vec4(world_pos, 1.0))
+			: 1.0;
 
 		color += blinn_phong(n, v, l, spot_lights.lights[i].color.rgb,
 		                     spot_lights.lights[i].color.a * attenuation,
-		                     albedo, spec_color, shininess);
+		                     albedo, spec_color, shininess) * visibility;
 	}
 
 	if (toon_enabled) {
